@@ -98,30 +98,38 @@ object SystemAirPodsAutoConnect {
             if (!adapter.isEnabled) return
             val scanner: BluetoothLeScanner = adapter.bluetoothLeScanner ?: return
 
-            // Match only the stable AirPods advertising prefix in the controller.
-            // Do not use FIRST_MATCH: the same device may remain nearby across
-            // case-close/open events and FIRST_MATCH need not fire again.
-            // Lid/identity/audio checks are performed in the receiver.
-            val bytes = byteArrayOf(0x07, 0x19)
-            val mask = byteArrayOf(0xff.toByte(), 0xff.toByte())
+            // Mirror handleScan's lid and audio checks in a single offloadable filter.
+            // Keep the receiver's IRK and state checks even when offload is supported.
+            val bytes = ByteArray(11)
+            bytes[0] = 0x07
+            bytes[1] = 0x19
+            val mask = ByteArray(bytes.size)
+            mask[0] = 0xff.toByte()
+            mask[1] = 0xff.toByte()
+            mask[8] = 0x08 // The lid-closed bit must be clear.
+            mask[10] = 0xfb.toByte() // Ignore bit 2 to allow only disconnected (0x00) or idle (0x04).
             val filter = ScanFilter.Builder()
                 .setManufacturerData(0x004c, bytes, mask)
                 .build()
+
+            // Avoid periodic batch alarms. FIRST_MATCH can miss a second case opening
+            // while the same AirPods remain nearby.
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_POWER)
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
-                .setReportDelay(1_500L)
+                .setReportDelay(0L)
                 .build()
 
             // Refresh registrations after Bluetooth restarts / APK updates; the scan
             // remains registered with Bluetooth even when our process exits.
             scanner.stopScan(scanIntent(context))
             val result = scanner.startScan(listOf(filter), settings, scanIntent(context))
-            Log.i(TAG, "System-managed BLE scan registration result=$result")
             if (result == 0) {
                 lastSuccessfulRegistrationMs = SystemClock.elapsedRealtime()
                 if (force) prefs.edit().putBoolean(PAUSED_FOR_A2DP, false).apply()
             }
+            Log.i(TAG, "System-managed BLE scan registration result=$result, " +
+                "reportDelayMs=${settings.reportDelayMillis}, offloadSupported=${adapter.isOffloadedFilteringSupported}")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to register system BLE scan", e)
         }
