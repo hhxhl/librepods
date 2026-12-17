@@ -106,7 +106,7 @@ object SystemAirPodsAutoConnect {
             val mask = ByteArray(bytes.size)
             mask[0] = 0xff.toByte()
             mask[1] = 0xff.toByte()
-            mask[8] = 0x08 // The lid-closed bit must be clear.
+            mask[AirPodsLidState.LID_BYTE_INDEX] = AirPodsLidState.CLOSED_FLAG_MASK.toByte()
             mask[10] = 0xfb.toByte() // Ignore bit 2 to allow only disconnected (0x00) or idle (0x04).
             val filter = ScanFilter.Builder()
                 .setManufacturerData(0x004c, bytes, mask)
@@ -207,7 +207,8 @@ object SystemAirPodsAutoConnect {
         // Count each rejection stage without logging BLE addresses or key material.
         var validPayloads = 0
         var identityMatches = 0
-        var openMatches = 0
+        var knownOpenMatches = 0
+        var unknownLidMatches = 0
         var idleMatches = 0
         for (result in results) {
             try {
@@ -216,8 +217,10 @@ object SystemAirPodsAutoConnect {
                 validPayloads++
                 if (!BluetoothCryptography.verifyRPA(result.device.address, irk)) continue
                 identityMatches++
-                if ((data[8].toInt() and 0x08) != 0) continue
-                openMatches++
+                val lid = AirPodsLidState.parse(data)
+                if (!lid.allowsAutoConnect) continue
+                if (lid.state == AirPodsLidState.State.OPEN) knownOpenMatches++
+                else unknownLidMatches++
                 // 0x00 disconnected; 0x04 idle. Never auto-join active iPhone media/calls.
                 if ((data[10].toInt() and 0xff) !in setOf(0x00, 0x04)) continue
                 idleMatches++
@@ -231,7 +234,7 @@ object SystemAirPodsAutoConnect {
         if (idleMatches > 0 || lastScanTraceMs == 0L || now - lastScanTraceMs >= TRACE_INTERVAL_MS) {
             lastScanTraceMs = now
             Log.i(TAG, "System scan callback: results=${results.size}, valid=$validPayloads, " +
-                "trusted=$identityMatches, open=$openMatches, idle=$idleMatches")
+                "trusted=$identityMatches, open=$knownOpenMatches, unknown=$unknownLidMatches, idle=$idleMatches")
         }
         if (idleMatches == 0) {
             finish()

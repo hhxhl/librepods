@@ -346,7 +346,6 @@ class BLEManager(private val context: Context) {
 
         val status = data[5].toInt() and 0xFF
 //        val flagsCase = data[7].toInt() and 0xFF
-        val lid = data[8].toInt() and 0xFF
         val color = colorNames[data[9].toInt()] ?: "Unknown"
         val conn = connStates[data[10].toInt()] ?: "Unknown (${data[10].toInt()})"
 
@@ -372,9 +371,6 @@ class BLEManager(private val context: Context) {
             decryptedCase.takeIf { it in 0..100 } ?: publicStatus.caseBattery
         } else null
 
-        val lidKnown = lid != 0 && thisInCase
-        val lidOpen = ((lid shr 3) and 0x01) == 0
-
         return AirPodsStatus(
             address = address,
             lastSeen = System.currentTimeMillis(),
@@ -388,8 +384,8 @@ class BLEManager(private val context: Context) {
             isLeftCharging = isLeftCharging,
             isRightCharging = isRightCharging,
             isCaseCharging = isCaseCharging,
-            lidOpen = lidOpen,
-            lidStateKnown = lidKnown,
+            lidOpen = publicStatus.lidOpen,
+            lidStateKnown = publicStatus.lidStateKnown,
             color = color,
             connectionState = conn
         )
@@ -435,7 +431,7 @@ class BLEManager(private val context: Context) {
         val status = data[5].toInt() and 0xFF
         val podsBattery = data[6].toInt() and 0xFF
         val flagsCase = data[7].toInt() and 0xFF
-        val lid = data[8].toInt() and 0xFF
+        val lid = AirPodsLidState.parse(data)
         val color = colorNames[data[9].toInt()] ?: "Unknown"
         val conn = connStates[data[10].toInt()] ?: "Unknown (${data[10].toInt()})"
 
@@ -458,9 +454,6 @@ class BLEManager(private val context: Context) {
         val isRightCharging = if (isFlipped) (flags and 0x01) != 0 else (flags and 0x02) != 0
         val isCaseCharging = (flags and 0x04) != 0
 
-        val lidKnown = lid != 0 && thisInCase
-        val lidOpen = ((lid shr 3) and 0x01) == 0
-
         fun decodeBattery(n: Int): Int? = when (n) {
             in 0x0..0x9 -> n * 10
             in 0xA..0xE -> 100
@@ -481,8 +474,9 @@ class BLEManager(private val context: Context) {
             isLeftCharging = isLeftCharging,
             isRightCharging = isRightCharging,
             isCaseCharging = isCaseCharging,
-            lidOpen = lidOpen,
-            lidStateKnown = lidKnown,
+            // Keep the legacy flag value. Consumers must check lidStateKnown.
+            lidOpen = !lid.closedFlagSet,
+            lidStateKnown = lid.isKnown,
             color = color,
             connectionState = conn
         )
